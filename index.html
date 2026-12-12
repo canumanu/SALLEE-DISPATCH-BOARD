@@ -298,6 +298,16 @@
   .btn-secondary:hover{background:#ddd6c0;}
   .btn-delete{background:transparent;color:var(--danger);border:1px solid var(--danger);padding:9px 14px;border-radius:6px;font-weight:600;cursor:pointer;font-size:13px;}
   .btn-delete:hover{background:var(--danger);color:#fff;}
+  /* Duplicate-job panel */
+  .dup-summary{font-size:13px;color:#3a362c;background:#f6f3ea;border:1px solid #e3dcc8;border-radius:6px;padding:8px 10px;line-height:1.45;}
+  .dup-driver-list{border:1px solid #cfc9b8;border-radius:6px;max-height:240px;overflow-y:auto;padding:4px 0;}
+  .dup-region{font-size:10px;font-weight:800;color:#6b6555;letter-spacing:.5px;text-transform:uppercase;padding:6px 10px 2px;}
+  .dup-driver-list label.dup-drv{display:flex;align-items:center;gap:8px;margin:0;padding:5px 10px;font-size:13px;font-weight:500;color:var(--ink);text-transform:none;letter-spacing:0;cursor:pointer;}
+  .dup-driver-list label.dup-drv:hover{background:#f6f3ea;}
+  .dup-driver-list input[type=checkbox]{width:auto;margin:0;}
+  .dup-driver-list .dup-orig{font-size:10px;color:#8a8370;font-style:italic;}
+  .dup-hint{font-size:11px;color:#8a8370;margin-top:6px;line-height:1.4;}
+  .job-card.copy-drag{outline:2px dashed var(--green);}
 
   /* ============ Intro: animated horse-van drive-in ============ */
   #introOverlay{
@@ -512,6 +522,7 @@
       <div class="left">
         <button class="btn-delete" id="jobDeleteBtn" style="display:none;">Delete</button>
         <button class="btn-secondary" id="jobPrintBtn" style="display:none;">Print Trip Sheet</button>
+        <button class="btn-secondary" id="jobDuplicateBtn" style="display:none;" title="Copy this job to other drivers and/or dates">Duplicate</button>
       </div>
       <div class="left">
         <button class="btn-secondary" id="jobCancelBtn">Cancel</button>
@@ -558,6 +569,33 @@
       <div class="left">
         <button class="btn-secondary" id="drvCancelBtn">Cancel</button>
         <button class="btn-primary" id="drvSaveBtn">Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="dupModalOverlay">
+  <div class="modal" style="width:420px;">
+    <h2>Duplicate Job</h2>
+    <div class="dup-summary" id="dupSummary"></div>
+    <label>Copy to these drivers</label>
+    <div class="dup-driver-list" id="dupDriverList"></div>
+    <div class="modal-row">
+      <div>
+        <label>From</label>
+        <input type="date" id="dupStartDate">
+      </div>
+      <div>
+        <label>Through (optional)</label>
+        <input type="date" id="dupEndDate">
+      </div>
+    </div>
+    <div class="dup-hint" id="dupCountHint"></div>
+    <div class="modal-actions">
+      <div class="left"></div>
+      <div class="left">
+        <button class="btn-secondary" id="dupCancelBtn">Cancel</button>
+        <button class="btn-primary" id="dupCreateBtn">Create copies</button>
       </div>
     </div>
   </div>
@@ -1139,7 +1177,7 @@ function buildJobCard(job){
   });
   card.addEventListener('dragstart', (e)=>{
     e.dataTransfer.setData('application/x-job', job.id);
-    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.effectAllowed = 'copyMove';
     setTimeout(()=>card.classList.add('dragging'), 0);
   });
   card.addEventListener('dragend', ()=>card.classList.remove('dragging'));
@@ -1181,6 +1219,7 @@ function attachDropZone(td){
   td.addEventListener('dragover', (e)=>{
     if(e.dataTransfer.types.includes('application/x-job')){
       e.preventDefault();
+      e.dataTransfer.dropEffect = isCopyModifier(e) ? 'copy' : 'move';
       td.classList.add('dragover');
     }
   });
@@ -1195,6 +1234,12 @@ function attachDropZone(td){
 
     const targetDate = td.dataset.date;
     const targetDriverId = td.dataset.driverId;
+
+    // Ctrl (Windows) / Option or Cmd (Mac) held while dropping = drop a COPY, leave the original where it was
+    if(isCopyModifier(e)){
+      createJobCopies(job, [{driverId:targetDriverId, date:targetDate}]);
+      return;
+    }
 
     const conflict = findTimeConflict(targetDriverId, targetDate, job.time, [job.id]);
     if(conflict){
@@ -1442,6 +1487,7 @@ function openJobModal(jobId, date, driverId){
     document.getElementById('jobNotes').value = job.notes||'';
     delBtn.style.display='inline-block';
     document.getElementById('jobPrintBtn').style.display='inline-block';
+    document.getElementById('jobDuplicateBtn').style.display='inline-block';
     pendingDate = job.date;
     pendingDriverId = job.assignedDriverId;
     document.getElementById('repeatThroughRow').style.display = 'none';
@@ -1464,6 +1510,7 @@ function openJobModal(jobId, date, driverId){
     document.getElementById('jobNotes').value='';
     delBtn.style.display='none';
     document.getElementById('jobPrintBtn').style.display='none';
+    document.getElementById('jobDuplicateBtn').style.display='none';
     pendingDate = date;
     pendingDriverId = driverId;
     document.getElementById('repeatThroughRow').style.display = '';
@@ -1636,6 +1683,148 @@ document.getElementById('jobDeleteBtn').addEventListener('click', ()=>{
 });
 document.getElementById('jobPrintBtn').addEventListener('click', ()=>{
   if(editingJobId) printTripSheet(editingJobId);
+});
+
+/* ============ DUPLICATE JOB (button + Ctrl-drag copy) ============ */
+const JOB_COPY_FIELDS = ['type','maintTime','technician','origin','originFarm','destination','destinationFarm',
+  'additionalStops','leaveYardTime','time','loadType','loadBoardRef','notes'];
+
+function isCopyModifier(e){ return !!(e.ctrlKey || e.altKey || e.metaKey); }
+
+function isSameJobAs(a, b){
+  return JOB_COPY_FIELDS.every(f => (a[f]||'') === (b[f]||''));
+}
+
+// Creates copies of `src` for each {driverId, date} target. Skips a target if that driver
+// already has a time clash that day, or already has an identical job that day (no double entries).
+// Saves locally, then pushes to SharePoint one at a time (paced, with the 45s refresh paused so a
+// refresh can't wipe copies that haven't finished saving yet).
+async function createJobCopies(src, targets){
+  const created = [], skippedClash = [], skippedSame = [];
+  for(const t of targets){
+    const drv = drivers.find(d=>d.id===t.driverId);
+    const who = drv ? (drv.name1||driverLabel(drv)) : 'Unassigned';
+    if(jobs.some(j => j.assignedDriverId===t.driverId && j.date===t.date && isSameJobAs(j, src))){
+      skippedSame.push(`${who} ${t.date}`); continue;
+    }
+    if(t.driverId && findTimeConflict(t.driverId, t.date, src.time, [])){
+      skippedClash.push(`${who} ${t.date}`); continue;
+    }
+    const maxOrder = jobs.filter(j=>j.date===t.date && j.assignedDriverId===t.driverId).reduce((m,j)=>Math.max(m,j.order||0),0);
+    const copy = {id:'j'+(jobIdCounter++), date:t.date, assignedDriverId:t.driverId||null, order:maxOrder+1};
+    JOB_COPY_FIELDS.forEach(f=>{ copy[f] = src[f]||''; });
+    jobs.push(copy);
+    created.push(copy);
+  }
+  saveAll();
+  render();
+
+  let msg = created.length ? `Created ${created.length} cop${created.length===1?'y':'ies'}.` : 'No copies created.';
+  if(skippedSame.length) msg += ` Skipped ${skippedSame.length} (same job already there: ${skippedSame.join(', ')}).`;
+  if(skippedClash.length) msg += ` Skipped ${skippedClash.length} (time clash: ${skippedClash.join(', ')}).`;
+  showToast(msg);
+
+  if(created.length && syncEnabled){
+    const wasPolling = !!pollTimer;
+    if(pollTimer){ clearInterval(pollTimer); pollTimer = null; }
+    try{
+      for(const job of created){
+        await syncJobsUpsert([job]);
+        await new Promise(r=>setTimeout(r, 200));
+      }
+      const failed = created.filter(j=>!j._spItemId).length;
+      if(failed) showToast(`${created.length-failed} of ${created.length} copies saved to SharePoint; ${failed} did NOT save. Don't refresh yet — open one and press Save to retry.`);
+    } finally {
+      if(wasPolling) startPolling();
+    }
+  }
+  return created;
+}
+
+let dupSourceJobId = null;
+
+function openDuplicateModal(jobId){
+  const job = jobs.find(j=>j.id===jobId);
+  if(!job) return;
+  dupSourceJobId = jobId;
+  const origDrv = drivers.find(d=>d.id===job.assignedDriverId);
+  const bits = [];
+  bits.push(`<b>${escapeHtml(job.origin||'?')} &rarr; ${escapeHtml(job.destination||'?')}</b>`);
+  const farms = [job.originFarm, job.destinationFarm].filter(Boolean).join(' → ');
+  if(farms) bits.push(escapeHtml(farms));
+  if(job.loadType) bits.push(escapeHtml(job.loadType));
+  if(job.leaveYardTime) bits.push('Leave ' + formatTimeDisplay(job.leaveYardTime));
+  if(job.time) bits.push('Load ' + formatTimeDisplay(job.time));
+  document.getElementById('dupSummary').innerHTML =
+    bits.join(' · ') + `<br><span style="color:#8a8370;font-size:12px;">Original: ${escapeHtml(origDrv?driverLabel(origDrv):'Unassigned')} on ${escapeHtml(job.date)}</span>`;
+
+  const list = document.getElementById('dupDriverList');
+  let html = '', lastRegion = null;
+  getSortedDrivers().forEach(d=>{
+    const region = d.location || '';
+    if(region !== lastRegion){ html += `<div class="dup-region">${escapeHtml(region||'Unassigned')}</div>`; lastRegion = region; }
+    const isOrig = d.id === job.assignedDriverId;
+    html += `<label class="dup-drv"><input type="checkbox" value="${escapeHtml(d.id)}">${escapeHtml(driverLabel(d))}${isOrig?' <span class="dup-orig">(original driver)</span>':''}</label>`;
+  });
+  list.innerHTML = html;
+  document.getElementById('dupStartDate').value = job.date;
+  document.getElementById('dupEndDate').value = '';
+  document.getElementById('dupEndDate').min = job.date;
+  updateDupCountHint();
+  document.getElementById('dupModalOverlay').classList.add('open');
+}
+
+function closeDuplicateModal(){
+  document.getElementById('dupModalOverlay').classList.remove('open');
+  dupSourceJobId = null;
+}
+
+function getDupTargets(){
+  const ids = [...document.querySelectorAll('#dupDriverList input[type=checkbox]:checked')].map(cb=>cb.value);
+  const start = document.getElementById('dupStartDate').value;
+  let end = document.getElementById('dupEndDate').value;
+  if(!start) return {targets:[], dates:[], ids};
+  if(!end || end < start) end = start;
+  const dates = [];
+  let cur = dateFromStr(start), guard = 0;
+  const endD = dateFromStr(end);
+  while(cur <= endD && guard < 60){ dates.push(fmtDate(cur)); cur.setDate(cur.getDate()+1); guard++; }
+  const targets = [];
+  dates.forEach(date=>ids.forEach(driverId=>targets.push({driverId, date})));
+  return {targets, dates, ids};
+}
+
+function updateDupCountHint(){
+  const {targets, dates, ids} = getDupTargets();
+  document.getElementById('dupCountHint').textContent = targets.length
+    ? `Will create ${targets.length} job${targets.length===1?'':'s'}: ${ids.length} driver${ids.length===1?'':'s'} × ${dates.length} day${dates.length===1?'':'s'}. Same job already on a driver's day is skipped automatically.`
+    : 'Tick at least one driver. Tip: on the board you can also hold Ctrl while dragging a job card to drop a copy.';
+}
+
+document.getElementById('jobDuplicateBtn').addEventListener('click', ()=>{
+  if(!editingJobId) return;
+  const id = editingJobId;
+  closeJobModal();
+  openDuplicateModal(id);
+});
+document.getElementById('dupDriverList').addEventListener('change', updateDupCountHint);
+document.getElementById('dupStartDate').addEventListener('change', ()=>{
+  document.getElementById('dupEndDate').min = document.getElementById('dupStartDate').value;
+  updateDupCountHint();
+});
+document.getElementById('dupEndDate').addEventListener('change', updateDupCountHint);
+document.getElementById('dupCancelBtn').addEventListener('click', closeDuplicateModal);
+document.getElementById('dupModalOverlay').addEventListener('click', (e)=>{
+  if(e.target.id==='dupModalOverlay') closeDuplicateModal();
+});
+document.getElementById('dupCreateBtn').addEventListener('click', ()=>{
+  const src = jobs.find(j=>j.id===dupSourceJobId);
+  const {targets} = getDupTargets();
+  if(!src){ closeDuplicateModal(); return; }
+  if(!targets.length){ showToast('Tick at least one driver to copy the job to.'); return; }
+  if(targets.length > 60){ showToast('That\'s more than 60 copies at once \u2014 split it into smaller batches.'); return; }
+  closeDuplicateModal();
+  createJobCopies(src, targets);
 });
 
 let editingDriverId = null;
@@ -2140,7 +2329,8 @@ function startPolling(){
   if(pollTimer) clearInterval(pollTimer);
   pollTimer = setInterval(async ()=>{
     const anyModalOpen = document.getElementById('jobModalOverlay').classList.contains('open')
-      || document.getElementById('driverModalOverlay').classList.contains('open');
+      || document.getElementById('driverModalOverlay').classList.contains('open')
+      || document.getElementById('dupModalOverlay').classList.contains('open');
     if(anyModalOpen) return;
     try{
       await pullFromSharePoint();
