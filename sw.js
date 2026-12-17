@@ -1,3 +1,4 @@
+
 /* Sallee Dispatch Board - minimal service worker.
    Purpose: make the app installable as a PWA and let the board shell still
    open when offline. Deliberately does NOT cache or intercept anything
@@ -5,15 +6,15 @@
    the MSAL CDN script) - those must always go to the network so sign-in
    and sync keep working exactly as before. */
 
-const CACHE_NAME = 'sallee-dispatch-shell-v1';
+const CACHE_NAME = 'sallee-dispatch-shell-icons2';
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.json',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/icon-maskable-192.png',
-  './icons/icon-maskable-512.png'
+  './icon-192_1.png',
+  './icon-512_1.png',
+  './icon-maskable-192.png',
+  './icon-maskable-512_1.png'
 ];
 
 self.addEventListener('install', (event) => {
