@@ -1187,8 +1187,11 @@ function buildJobCard(job){
   if(job.loadBoardRef){
     const isUrl = /^https?:\/\//i.test(job.loadBoardRef.trim());
     const linkedOrderId = parseLinkedOrderId(job.loadBoardRef);
+    const linkedLoadId = parseLinkedLoadId(job.loadBoardRef);
     if(isUrl){
       lbRefHtml = `<a class="lb-ref" href="${escapeHtml(job.loadBoardRef.trim())}" target="_blank" rel="noopener" title="Open in Load Board">&#128279; Load Board</a>`;
+    } else if(linkedLoadId){
+      lbRefHtml = `<span class="lb-ref" data-load-id="${escapeHtml(linkedLoadId)}" title="View load details">&#128666; ${escapeHtml(job.loadBoardRef)}</span>`;
     } else if(linkedOrderId){
       lbRefHtml = `<span class="lb-ref" data-order-id="${escapeHtml(linkedOrderId)}" title="View order details">&#128279; ${escapeHtml(job.loadBoardRef)}</span>`;
     } else {
@@ -1212,6 +1215,8 @@ function buildJobCard(job){
   card.addEventListener('click', (e)=>{
     const orderBadge = e.target.closest('.lb-ref[data-order-id]');
     if(orderBadge){ showOrderDetail(orderBadge.dataset.orderId); return; }
+    const loadBadge = e.target.closest('.lb-ref[data-load-id]');
+    if(loadBadge){ showBuiltLoadDetail(loadBadge.dataset.loadId); return; }
     if(e.target.closest('.lb-ref')) return;
     if(e.target.closest('.turnaround-warning')) return;
     openJobModal(job.id);
@@ -1376,6 +1381,63 @@ function parseLinkedOrderId(ref){
   return m ? m[1].trim() : null;
 }
 
+// ---- Built Loads (made on the Load Board with "Build a Load", saved to the
+// "Built Loads" SharePoint list on this same site). A job card linked to one
+// carries loadBoardRef "Load <list item id>: <label>". Columns are looked up
+// by DISPLAY name (the list is created from an Excel template, so internal
+// names may be field_1 etc). Never creates the list.
+function parseLinkedLoadId(ref){
+  if(!ref) return null;
+  const m = /^Load\s+(\d+)\s*:/.exec(ref.trim());
+  return m ? m[1] : null;
+}
+let builtLoadsCache = null, builtLoadsCachedAt = 0;
+async function fetchBuiltLoadsFromSP(force){
+  if(!syncEnabled) throw new Error('sign in with Microsoft to see built loads');
+  if(!force && builtLoadsCache && Date.now()-builtLoadsCachedAt < 60000) return builtLoadsCache;
+  const sid = await resolveSite();
+  const lists = await graphFetch(`/sites/${sid}/lists`);
+  const list = (lists.value||[]).find(l=>l.displayName==='Built Loads');
+  if(!list){ builtLoadsCache = []; builtLoadsCachedAt = Date.now(); return builtLoadsCache; }
+  const cols = await graphFetch(`/sites/${sid}/lists/${list.id}/columns`);
+  const byName = {}; (cols.value||[]).forEach(c=>{ byName[c.displayName] = c.name; });
+  const items = await spListItems(list.id);
+  const g = (f, display)=>{ const k = byName[display]; const v = k ? f[k] : undefined; return v==null ? '' : v; };
+  builtLoadsCache = items.map(it=>{
+    const f = it.fields||{};
+    return { spId:String(it.id), label:String(g(f,'LoadName')||f.Title||'Load'), origin:String(g(f,'Origin')), destination:String(g(f,'Destination')),
+      driver:String(g(f,'Driver')), driverId:String(g(f,'DriverId')), tripDate:String(g(f,'TripDate')), capacity:Number(g(f,'Capacity'))||21,
+      stalls:Number(g(f,'Stalls'))||0, horses:String(g(f,'Horses')), status:String(g(f,'Status')||'Active') };
+  }).filter(l=>!/^(completed|canceled|cancelled|deleted)$/i.test(l.status));
+  builtLoadsCachedAt = Date.now();
+  return builtLoadsCache;
+}
+function describeBuiltLoad(l){
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(l.tripDate) ? dateFromStr(l.tripDate).toLocaleDateString(undefined,{weekday:'short',month:'numeric',day:'numeric'}) : l.tripDate;
+  return `${l.label} \u00b7 ${l.origin||'?'} \u2192 ${l.destination||'?'}${day?' \u00b7 '+day:''}${l.stalls?' \u00b7 '+l.stalls+'/'+l.capacity+' stalls':''}${l.driver?' \u00b7 '+l.driver:''}`;
+}
+async function showBuiltLoadDetail(loadId){
+  const body = document.getElementById('orderDetailBody');
+  body.innerHTML = 'Loading load…';
+  document.getElementById('orderDetailOverlay').classList.add('open');
+  try{
+    const loads = await fetchBuiltLoadsFromSP(true);
+    const l = loads.find(x=>x.spId===String(loadId));
+    if(!l){ body.innerHTML = `This load (#${escapeHtml(loadId)}) wasn't found on the Load Board's Built Loads list — it may have been deleted there.`; return; }
+    const rows = [
+      ['Load', l.label],
+      ['Lane', `${l.origin||'?'} \u2192 ${l.destination||'?'}`],
+      ['Trip date', l.tripDate],
+      ['Driver', l.driver],
+      ['Stalls', l.stalls ? `${l.stalls} of ${l.capacity}` : ''],
+      ['Horses', l.horses],
+    ].filter(([,v])=>v);
+    body.innerHTML = rows.map(([k,v])=>`<div><strong>${escapeHtml(k)}:</strong> ${escapeHtml(String(v))}</div>`).join('');
+  }catch(err){
+    body.innerHTML = `Couldn't read the Built Loads list (${escapeHtml(err.message)}).`;
+  }
+}
+
 async function showOrderDetail(orderId){
   const body = document.getElementById('orderDetailBody');
   body.innerHTML = 'Loading order…';
@@ -1429,7 +1491,16 @@ async function printTripSheet(jobId){
 
   let orderHtml = '';
   const linkedOrderId = parseLinkedOrderId(job.loadBoardRef);
-  if(linkedOrderId){
+  const linkedLoadId = parseLinkedLoadId(job.loadBoardRef);
+  if(linkedLoadId){
+    try{
+      const l = (await fetchBuiltLoadsFromSP(true)).find(x=>x.spId===String(linkedLoadId));
+      if(l){
+        if(l.horses) orderHtml += `<div class="field"><span class="label">Horses:</span> ${escapeHtml(l.horses)}</div>`;
+        orderHtml += `<div class="field"><span class="label">Load:</span> ${escapeHtml(l.label)} (${escapeHtml(l.origin||'?')} \u2192 ${escapeHtml(l.destination||'?')}${l.stalls? ', '+l.stalls+' of '+l.capacity+' stalls':''})</div>`;
+      } else orderHtml += `<div class="field"><span class="label">Load Board Ref:</span> ${escapeHtml(job.loadBoardRef)}</div>`;
+    }catch(e){ orderHtml += `<div class="field"><span class="label">Load Board Ref:</span> ${escapeHtml(job.loadBoardRef)}</div>`; }
+  } else if(linkedOrderId){
     try{
       const orders = await fetchLoadBoardOrders();
       const match = orders.find(o => String(pickField(o, ['id','Id','ID','orderId','OrderID','orderNumber'])) === String(linkedOrderId));
@@ -1575,6 +1646,14 @@ document.getElementById('lbBrowseBtn').addEventListener('click', async ()=>{
   const panel = document.getElementById('lbBrowsePanel');
   panel.style.display = 'block';
   panel.innerHTML = '<div style="padding:8px;font-size:12px;color:#8a8368;">Loading from Load Board…</div>';
+  // Built loads first (needs sign-in); quietly skipped if unavailable.
+  let builtHtmlRows = [];
+  try{
+    const jd = editingJobId ? ((jobs.find(j=>j.id===editingJobId)||{}).date) : (document.getElementById('jobStartDate').value || pendingDate);
+    const loads = await fetchBuiltLoadsFromSP();
+    builtHtmlRows = loads.filter(l=>!jd || !l.tripDate || l.tripDate===jd)
+      .sort((a,b)=>(b.tripDate===jd)-(a.tripDate===jd));
+  }catch(e){ builtHtmlRows = []; }
   try{
     const orders = await fetchLoadBoardOrders();
     const jobDateVal = editingJobId
@@ -1588,6 +1667,31 @@ document.getElementById('lbBrowseBtn').addEventListener('click', async ()=>{
       return;
     }
     panel.innerHTML = '';
+    if(builtHtmlRows.length){
+      const h = document.createElement('div');
+      h.style.cssText='padding:6px 10px;font-size:10px;font-weight:800;letter-spacing:.5px;color:#6b6555;background:#f6f3ea;';
+      h.textContent = 'BUILT LOADS';
+      panel.appendChild(h);
+      builtHtmlRows.slice(0,30).forEach(l=>{
+        const row = document.createElement('div');
+        row.style.cssText='padding:7px 10px;font-size:12px;cursor:pointer;border-bottom:1px solid #eee6d0;';
+        row.textContent = '\u{1F69A} ' + describeBuiltLoad(l);
+        row.addEventListener('mouseenter', ()=>row.style.background='#f7f1de');
+        row.addEventListener('mouseleave', ()=>row.style.background='');
+        row.addEventListener('click', ()=>{
+          document.getElementById('jobLoadBoardRef').value = `Load ${l.spId}: ${l.label}`.slice(0,255);
+          if(l.origin && !document.getElementById('jobOriginSelect').value) setLocationField('Origin', l.origin);
+          if(l.destination && !document.getElementById('jobDestinationSelect').value) setLocationField('Destination', l.destination);
+          if(l.horses){ const notesEl = document.getElementById('jobNotes'); if(!notesEl.value.trim()) notesEl.value = `Horses: ${l.horses}`.slice(0,255); }
+          panel.style.display='none'; panel.innerHTML='';
+        });
+        panel.appendChild(row);
+      });
+      const h2 = document.createElement('div');
+      h2.style.cssText='padding:6px 10px;font-size:10px;font-weight:800;letter-spacing:.5px;color:#6b6555;background:#f6f3ea;';
+      h2.textContent = 'ORDERS';
+      panel.appendChild(h2);
+    }
     if(!filtered.length){
       const note = document.createElement('div');
       note.style.cssText='padding:6px 10px;font-size:11px;color:#a49c80;';
