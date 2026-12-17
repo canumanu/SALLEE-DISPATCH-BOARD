@@ -1406,9 +1406,10 @@ async function fetchBuiltLoadsFromSP(force){
   builtLoadsCache = items.map(it=>{
     const f = it.fields||{};
     return { spId:String(it.id), label:String(g(f,'LoadName')||f.Title||'Load'), origin:String(g(f,'Origin')), destination:String(g(f,'Destination')),
-      driver:String(g(f,'Driver')), driverId:String(g(f,'DriverId')), tripDate:String(g(f,'TripDate')), capacity:Number(g(f,'Capacity'))||21,
+      driver:String(g(f,'Driver')), driverId:String(g(f,'DriverId')), tripDate:String(g(f,'TripDate')).replace(/^(\d{4}-\d{2}-\d{2})T.*$/,'$1'), capacity:Number(g(f,'Capacity'))||21,
       stalls:Number(g(f,'Stalls'))||0, horses:String(g(f,'Horses')), status:String(g(f,'Status')||'Active') };
-  }).filter(l=>!/^(completed|canceled|cancelled|deleted)$/i.test(l.status));
+  }).filter(l=>(l.label && l.label!=='Load') || l.origin || l.destination || l.stalls)  // skip blank rows (e.g. from the Excel import)
+    .filter(l=>!/^(completed|canceled|cancelled|deleted)$/i.test(l.status));
   builtLoadsCachedAt = Date.now();
   return builtLoadsCache;
 }
