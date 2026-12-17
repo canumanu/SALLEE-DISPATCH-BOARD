@@ -4,7 +4,7 @@
   "description": "Sallee Horse Vans dispatch scheduling board",
   "start_url": "./",
   "scope": "./",
-  "id": "./",
+  "id": "/SALLEE-DISPATCH-BOARD/",
   "display": "standalone",
   "background_color": "#0e3b2e",
   "theme_color": "#0e3b2e",
