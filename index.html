@@ -308,6 +308,24 @@
   .dup-driver-list .dup-orig{font-size:10px;color:#8a8370;font-style:italic;}
   .dup-hint{font-size:11px;color:#8a8370;margin-top:6px;line-height:1.4;}
   .job-card.copy-drag{outline:2px dashed var(--green);}
+  /* Voice entry */
+  #voiceBtn{font-weight:700;}
+  .voice-input-row{display:flex;gap:6px;align-items:stretch;}
+  .voice-input-row textarea{flex:1;min-height:56px;font-size:14px;}
+  .voice-mic{min-width:92px;}
+  .voice-mic.listening{background:#b3261e;color:#fff;animation:voicePulse 1.2s ease-in-out infinite;}
+  @keyframes voicePulse{0%,100%{box-shadow:0 0 0 0 rgba(179,38,30,.45);}50%{box-shadow:0 0 0 7px rgba(179,38,30,0);}}
+  .voice-status{font-size:12px;color:#6b6555;margin:8px 0 2px;line-height:1.4;min-height:16px;}
+  .voice-status.live{color:#b3261e;font-weight:700;}
+  .voice-status.ok{color:var(--green-dark);font-weight:700;}
+  .voice-status.warn{color:#9a5b00;font-weight:700;}
+  .voice-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;}
+  .voice-chip{display:inline-flex;align-items:center;gap:6px;background:#eef3ef;border:1px solid #c9d8cd;color:var(--green-dark);border-radius:14px;padding:3px 6px 3px 10px;font-size:12px;font-weight:700;}
+  .voice-chip b{cursor:pointer;color:#8a8370;font-size:14px;line-height:1;padding:0 3px;}
+  .voice-chip b:hover{color:var(--danger);}
+  .voice-chips select, .voice-chips input{width:auto !important;flex:0 1 auto;font-size:12px !important;padding:4px 6px !important;}
+  .modal .voice-missing{border:2px solid var(--danger) !important;background:#fff5f4;}
+  #voiceCreateBtn:disabled{opacity:.45;cursor:not-allowed;}
 
   /* ============ Intro: animated horse-van drive-in ============ */
   #introOverlay{
@@ -410,6 +428,7 @@
   </div>
   <div class="spacer"></div>
   <span class="status-note" id="authUserBadge" style="display:none;margin-right:2px;"></span>
+  <button class="btn" id="voiceBtn" title="Speak or type a job (Alt+V)">&#127908; Voice</button>
   <button class="btn ghost" id="signInBtn">Sign in with Microsoft</button>
   <button class="btn ghost" id="signOutBtn" style="display:none;">Sign out</button>
   <button class="btn" id="exportBtn">Export JSON</button>
@@ -596,6 +615,28 @@
       <div class="left">
         <button class="btn-secondary" id="dupCancelBtn">Cancel</button>
         <button class="btn-primary" id="dupCreateBtn">Create copies</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="voiceOverlay">
+  <div class="modal" style="width:480px;">
+    <h2>&#127908; Voice Entry</h2>
+    <div class="voice-input-row">
+      <textarea id="voiceTranscript" placeholder="e.g. Shuttle, Sebastian and Juan, Palmettos to Gulfstream, Thursday through Sunday"></textarea>
+      <div style="display:flex;flex-direction:column;gap:6px;">
+        <button class="btn-primary voice-mic" id="voiceMicBtn" type="button">&#127908; Speak</button>
+        <button class="btn-secondary" id="voiceReadBtn" type="button" title="Read the typed text (Enter)">Read it</button>
+      </div>
+    </div>
+    <div class="voice-status" id="voiceStatus"></div>
+    <div id="voicePreview"></div>
+    <div class="modal-actions">
+      <div class="left"></div>
+      <div class="left">
+        <button class="btn-secondary" id="voiceCancelBtn">Cancel</button>
+        <button class="btn-primary" id="voiceCreateBtn" disabled>Create jobs</button>
       </div>
     </div>
   </div>
@@ -1699,7 +1740,8 @@ function isSameJobAs(a, b){
 // already has a time clash that day, or already has an identical job that day (no double entries).
 // Saves locally, then pushes to SharePoint one at a time (paced, with the 45s refresh paused so a
 // refresh can't wipe copies that haven't finished saving yet).
-async function createJobCopies(src, targets){
+async function createJobCopies(src, targets, opts){
+  opts = opts || {};
   const created = [], skippedClash = [], skippedSame = [];
   for(const t of targets){
     const drv = drivers.find(d=>d.id===t.driverId);
@@ -1719,7 +1761,8 @@ async function createJobCopies(src, targets){
   saveAll();
   render();
 
-  let msg = created.length ? `Created ${created.length} cop${created.length===1?'y':'ies'}.` : 'No copies created.';
+  const noun = opts.noun || 'copy', nounPl = opts.nounPlural || 'copies';
+  let msg = created.length ? `Created ${created.length} ${created.length===1?noun:nounPl}.` : `No ${nounPl} created.`;
   if(skippedSame.length) msg += ` Skipped ${skippedSame.length} (same job already there: ${skippedSame.join(', ')}).`;
   if(skippedClash.length) msg += ` Skipped ${skippedClash.length} (time clash: ${skippedClash.join(', ')}).`;
   showToast(msg);
@@ -1733,7 +1776,7 @@ async function createJobCopies(src, targets){
         await new Promise(r=>setTimeout(r, 200));
       }
       const failed = created.filter(j=>!j._spItemId).length;
-      if(failed) showToast(`${created.length-failed} of ${created.length} copies saved to SharePoint; ${failed} did NOT save. Don't refresh yet — open one and press Save to retry.`);
+      if(failed) showToast(`${created.length-failed} of ${created.length} ${nounPl} saved to SharePoint; ${failed} did NOT save. Don't refresh yet — open one and press Save to retry.`);
     } finally {
       if(wasPolling) startPolling();
     }
@@ -1825,6 +1868,520 @@ document.getElementById('dupCreateBtn').addEventListener('click', ()=>{
   if(targets.length > 60){ showToast('That\'s more than 60 copies at once \u2014 split it into smaller batches.'); return; }
   closeDuplicateModal();
   createJobCopies(src, targets);
+});
+
+/* ============ VOICE ENTRY ============
+   Free: uses the browser's own speech-to-text (Edge/Chrome/Safari) and a built-in
+   command reader that matches what was said against this board's own drivers,
+   locations (drive_times.json), job types and load types. No AI service, no fees.
+
+   Pluggable: the "understanding" step is the single function window.voiceInterpreter(text).
+   It returns a draft {driverIds, ambiguous, origin, destination, type, loadType,
+   leaveYardTime, time, notes, dates, unknownPlaces}. Swap that one function later
+   (e.g. for an AI) and the mic button, preview and Confirm step all stay the same.
+
+   Nothing is saved from speech directly: every command shows a preview first, and
+   jobs are created through createJobCopies() (same duplicate/time-clash checks and
+   paced SharePoint saving as the Duplicate button). */
+
+const VOICE_ALIAS_LS = 'sallee_voice_aliases_v1';
+
+// Spoken nicknames -> location codes. Only used if that code exists in drive_times.json.
+const VOICE_BUILTIN_ALIASES = {
+  'palmettos':'PMTC','palmetto':'PMTC','palm meadows':'PMTC','palm meadow':'PMTC',
+  'gulfstream':'GP','gulf stream':'GP','gulfstream park':'GP',
+  'the barn':'Barn','barn':'Barn','sallee barn':'Barn','lay over':'Barn','layover':'Barn','buck lane':'Barn',
+  'ky farm':'KYF','kentucky farm':'KYF',
+  'horse park':'KYHP','kentucky horse park':'KYHP',
+  'fasig':'FT','fasig tipton':'FT','fasig tipton sales':'FT',
+  'churchill':'CD','churchill downs':'CD','sport spectrum':'SS',
+  'belmont':'BEL','saratoga':'SAR','keeneland':'KEE','turfway':'TP','laurel':'LRL','monmouth':'MTH',
+  'parx':'PRX','parks racing':'PRX','delaware':'DEL','delaware park':'DEL','fair hill':'FH','colonial':'CNL',
+  'fair grounds':'FG','fairgrounds':'FG','new orleans':'FG','payson':'PAY','payson park':'PAY',
+  'woodbine':'WO','oaklawn':'OP','oak lawn':'OP','charles town':'CT','charlestown':'CT','ellis':'ELP','ellis park':'ELP',
+  'horseshoe indianapolis':'HOO','indiana grand':'HOO','finger lakes':'FL','penn national':'PEN','presque isle':'PID',
+  'prairie meadows':'PRM','tampa':'TAM','tampa bay':'TAM','tampa bay downs':'TAM','fort erie':'FE','kentucky downs':'KD',
+  'ocala':'Ocala','cincinnati airport':'CVG','cvg':'CVG','indianapolis airport':'IND','indy airport':'IND',
+  'newark':'EWR','newark airport':'EWR','miami airport':'MIA','fort lauderdale':'FLL','lauderdale airport':'FLL',
+  'louisville airport':'SDF','the ark':'ARK','ark':'ARK','jfk':'ARK','o hare':'ORD','ohare':'ORD','orlando':'MCO','orlando airport':'MCO',
+  'thebas':'AIC2','thebas farm':'AIC2','miami quarantine':'AIC2','churchill quarantine':'KIC',
+  'chicago quarantine':'LATHROP','lathrop':'LATHROP','newburgh':'NEWBURGH','upstate quarantine':'NEWBURGH'
+};
+const VOICE_LOADTYPES = [
+  ['race and return','race_and_return'],['race n return','race_and_return'],['race return','race_and_return'],
+  ['stable move','stable_move'],['stable moves','stable_move'],['mix load','mix_load'],['mixed load','mix_load'],['mix','mix_load'],
+  ['shuttles','shuttle'],['shuttle','shuttle'],['special','special'],['plane','plane'],['flight','plane'],['airport run','plane']
+];
+const VOICE_JOBTYPES = [
+  ['safety inspection','safety_inspection'],['inspection','safety_inspection'],['preventive maintenance','pm'],['maintenance','pm'],
+  ['vacation','vacation'],['day off','vacation'],['days off','vacation'],['off','vacation'],
+  ['standby','spare'],['stand by','spare'],['spare','spare'],['pm','pm']
+];
+const VOICE_FILLER = new Set(['a','an','the','and','for','on','from','to','job','jobs','with','put','add','enter','create','make',
+  'please','driver','drivers','truck','team','day','days','at','of','in','them','both','each','same','identical','going','go','run','runs','new','card','cards','is','be','will','as','us','we','i','me','can','you','it','this','that','these','those','also','just','then','set','up','schedule','scheduled','book','booked','board','dispatch','load','loads','from']);
+const VOICE_WEEKDAYS = {sunday:0,sun:0,monday:1,mon:1,tuesday:2,tue:2,tues:2,wednesday:3,wed:3,weds:3,thursday:4,thu:4,thur:4,thurs:4,friday:5,fri:5,saturday:6,sat:6};
+const VOICE_MONTHS = {january:1,jan:1,february:2,feb:2,march:3,mar:3,april:4,apr:4,may:5,june:6,jun:6,july:7,jul:7,august:8,aug:8,september:9,sept:9,sep:9,october:10,oct:10,november:11,nov:11,december:12,dec:12};
+const VOICE_RANGE_WORDS = new Set(['through','thru','to','until','till','til','thru','-']);
+const VOICE_STRIP_SUFFIXES = [' training center',' race course',' racecourse',' international airport',' racing',' park',' downs'];
+
+function voiceNorm(s){
+  return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+    .replace(/\ba\.\s?m\.?/g,'am').replace(/\bp\.\s?m\.?/g,'pm')
+    .replace(/&/g,' and ').replace(/[’'`]/g,'')
+    .replace(/(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\s*-\s*(\d{1,2}\/\d{1,2})/g,'$1 through $2')
+    .replace(/(\d)(st|nd|rd|th)\b/g,'$1')
+    .replace(/[^a-z0-9:\/\s]/g,' ').replace(/\s+/g,' ').trim();
+}
+function voiceLev(a,b){
+  if(a===b) return 0;
+  if(Math.abs(a.length-b.length)>1) return 2;
+  const m=a.length,n=b.length; let prev=Array.from({length:n+1},(_,j)=>j);
+  for(let i=1;i<=m;i++){ const cur=[i]; for(let j=1;j<=n;j++){ cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1)); } prev=cur; }
+  return prev[n];
+}
+function voiceWordEq(heard, want){
+  if(heard===want) return true;
+  if(heard===want+'s' || want===heard+'s') return true;
+  return want.length>=5 && heard.length>=4 && voiceLev(heard,want)<=1;
+}
+function voiceLoadAliases(){ try{ return JSON.parse(localStorage.getItem(VOICE_ALIAS_LS)||'{}')||{}; }catch(e){ return {}; } }
+function voiceSaveAlias(phrase, code){
+  phrase = voiceNorm(phrase); if(!phrase || !code) return;
+  const a = voiceLoadAliases(); a[phrase]=code;
+  try{ localStorage.setItem(VOICE_ALIAS_LS, JSON.stringify(a)); }catch(e){}
+}
+function voiceLocations(){ return (typeof driveTimesData!=='undefined' && driveTimesData && driveTimesData.locations) || []; }
+function voiceLocName(code){ const l=voiceLocations().find(x=>x.code===code); return l? l.name : code; }
+
+function voiceLocationIndex(){
+  const codes = new Set(voiceLocations().map(l=>l.code));
+  const entries = [];
+  const add=(phrase, code)=>{ const t=voiceNorm(phrase).split(' ').filter(Boolean); if(t.length && codes.has(code)) entries.push({t, code}); };
+  voiceLocations().forEach(l=>{
+    const n = voiceNorm(l.name); add(n, l.code);
+    VOICE_STRIP_SUFFIXES.forEach(suf=>{ if(n.endsWith(suf.trim()) ){ const s=n.slice(0, n.length-suf.trim().length).trim(); if(s.length>=4) add(s, l.code); } });
+  });
+  Object.entries(VOICE_BUILTIN_ALIASES).forEach(([p,c])=>add(p,c));
+  Object.entries(voiceLoadAliases()).forEach(([p,c])=>add(p,c));   // learned nicknames win ties (added last, same length)
+  entries.sort((a,b)=>b.t.length-a.t.length);
+  return entries;
+}
+
+function voiceDriverIndex(){
+  const out=[];
+  drivers.forEach(d=>{
+    [d.name1, d.name2].forEach(nm=>{
+      const t = voiceNorm(String(nm||'').replace(/\./g,' ')).split(' ').filter(Boolean);
+      if(!t.length || t[0].length<2) return;
+      out.push({first:t[0], initial:(t[1]||'')[0]||'', driverId:d.id});
+    });
+  });
+  return out;
+}
+
+function voiceToTime(h, m, ap){
+  h = parseInt(h,10); m = m? parseInt(m,10):0;
+  if(isNaN(h) || h>23 || m>59) return '';
+  if(ap==='pm' && h<12) h+=12;
+  if(ap==='am' && h===12) h=0;
+  return String(h).padStart(2,'0')+':'+String(m).padStart(2,'0');
+}
+
+function voiceResolveWeekday(wd, modifier, base){
+  const d = new Date(base); d.setHours(0,0,0,0);
+  let diff = (wd - d.getDay() + 7) % 7;
+  d.setDate(d.getDate()+diff);
+  if(modifier==='next'){
+    const weekEnd = mondayOf(base); weekEnd.setDate(weekEnd.getDate()+6);
+    if(d <= weekEnd) d.setDate(d.getDate()+7);
+  } else if(modifier==='last'){
+    d.setDate(d.getDate()-7);
+  }
+  return d;
+}
+function voiceMonthDay(mo, day){
+  const today = new Date(); today.setHours(0,0,0,0);
+  let d = new Date(today.getFullYear(), mo-1, day);
+  if(d.getMonth()!==mo-1) return null;
+  if((today - d) > 60*86400000) d = new Date(today.getFullYear()+1, mo-1, day);
+  return d;
+}
+
+// Default interpreter: rule-based, free. Returns a draft (see header comment).
+function ruleBasedInterpret(rawText){
+  const draft = {driverIds:[], ambiguous:[], origin:null, destination:null, type:'normal', loadType:'',
+                 leaveYardTime:'', time:'', notes:'', dates:[], unknownPlaces:[], heardOrigin:'', heardDestination:''};
+  let text = voiceNorm(rawText);
+
+  // Notes: everything after "note"/"notes"
+  const nm = text.match(/\b(?:notes?|comment|comments)\s+(?:say|says|that)?\s*(.+)$/);
+  if(nm){ draft.notes = (rawText.match(/\b(?:notes?|comments?)\b[:\s]*(?:say|says|that)?\s*(.+)$/i)||[])[1] || nm[1]; text = text.slice(0, nm.index); }
+
+  // Times
+  const T = '(\\d{1,2})(?::?(\\d{2}))?\\s*(am|pm|noon)?(?![\\/\\d])';
+  const leaveRe = new RegExp('\\b(?:leave|leaves|leaving|leave yard|depart|departs|departing|pull out|pulls out|out of the yard)\\s+(?:the\\s+)?(?:yard\\s+)?(?:at\\s+)?(?:time\\s+)?'+T);
+  const loadRe  = new RegExp('\\b(?:load time|loading|loads|load|pick up|pickup|picks up)\\s+(?:time\\s+)?(?:at\\s+)?'+T);
+  let mm;
+  if((mm = text.match(leaveRe))){ draft.leaveYardTime = voiceToTime(mm[1], mm[2], mm[3]==='noon'?'pm':mm[3]); text = text.replace(mm[0],' | '); }
+  if((mm = text.match(loadRe))){ draft.time = voiceToTime(mm[1], mm[2], mm[3]==='noon'?'pm':mm[3]); text = text.replace(mm[0],' | '); }
+  text = text.replace(/\bnoon\b/g,' ');
+
+  const tok = text.split(' ').filter(Boolean);
+  const used = tok.map(t=>t==='|');
+  const take=(i,n)=>{ for(let k=i;k<i+n;k++) used[k]=true; };
+  const phraseAt=(i, words)=>{ for(let k=0;k<words.length;k++){ if(i+k>=tok.length || used[i+k] || !voiceWordEq(tok[i+k], words[k])) return false; } return true; };
+
+  // Dates: collect points in spoken order
+  const points = []; // {i, end, date, wd, mod}
+  for(let i=0;i<tok.length;i++){
+    if(used[i]) continue;
+    const w = tok[i];
+    if(w==='today'||w==='tonight'){ const d=new Date(); d.setHours(0,0,0,0); points.push({i,end:i,date:d}); take(i,1); continue; }
+    if(w==='tomorrow'){ const d=new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate()+1); points.push({i,end:i,date:d}); take(i,1); continue; }
+    if(w==='day' && tok[i+1]==='after' && tok[i+2]==='tomorrow'){ const d=new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate()+2); points.push({i,end:i+2,date:d}); take(i,3); continue; }
+    let mod = null, j=i;
+    if((w==='next'||w==='this'||w==='last'||w==='coming') && VOICE_WEEKDAYS[tok[i+1]]!==undefined){ mod = w==='coming'?'this':w; j=i+1; }
+    if(VOICE_WEEKDAYS[tok[j]]!==undefined){ points.push({i,end:j,wd:VOICE_WEEKDAYS[tok[j]],mod}); take(i, j-i+1); continue; }
+    if(VOICE_MONTHS[w]!==undefined && /^\d{1,2}$/.test(tok[i+1]||'')){ const d=voiceMonthDay(VOICE_MONTHS[w], +tok[i+1]); if(d){ points.push({i,end:i+1,date:d}); take(i,2); continue; } }
+    let md = w.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?$/);
+    if(md){ let d; if(md[3]){ let y=+md[3]; if(y<100) y+=2000; d=new Date(y,+md[1]-1,+md[2]); } else d=voiceMonthDay(+md[1],+md[2]);
+      if(d){ points.push({i,end:i,date:d}); take(i,1); continue; } }
+    if(w==='the' && /^\d{1,2}$/.test(tok[i+1]||'') && +tok[i+1]>=1 && +tok[i+1]<=31){ const now=new Date(); const d=voiceMonthDay(now.getMonth()+1, +tok[i+1]); if(d){ points.push({i,end:i+1,date:d}); take(i,2); continue; } }
+  }
+  // resolve weekdays in order (a range end resolves relative to its start)
+  const today = new Date(); today.setHours(0,0,0,0);
+  let prevDate = null, prevEnd = -1;
+  const isRangeBetween=(a,b)=>{ for(let k=a+1;k<b;k++){ if(VOICE_RANGE_WORDS.has(tok[k])) return true; } return false; };
+  const dateSet = [];
+  points.forEach((p, idx)=>{
+    const rangeFromPrev = idx>0 && isRangeBetween(prevEnd, p.i);
+    let d = p.date;
+    if(!d){ d = voiceResolveWeekday(p.wd, p.mod, (prevDate && !p.mod) ? prevDate : today); }  // later days in a list/range run forward from the previous one
+    if(rangeFromPrev && prevDate && d >= prevDate){
+      const cur = new Date(prevDate); cur.setDate(cur.getDate()+1); let guard=0;
+      while(cur <= d && guard<62){ dateSet.push(fmtDate(cur)); cur.setDate(cur.getDate()+1); guard++; }
+      for(let k=prevEnd+1;k<p.i;k++) if(VOICE_RANGE_WORDS.has(tok[k])) used[k]=true;
+    } else {
+      dateSet.push(fmtDate(d));
+    }
+    prevDate = d; prevEnd = p.end;
+  });
+  draft.dates = [...new Set(dateSet)].sort();
+
+  // Job type / load type phrases
+  const scanPhrases=(list, onHit)=>{
+    for(let i=0;i<tok.length;i++){
+      for(const [p,val] of list){ const words=p.split(' ');
+        if(words.length===1 && words[0]==='pm' && i>0 && /^\d/.test(tok[i-1])) continue;
+        if(words[0]==='off' && (tok[i+1]==='of'||tok[i-1]==='drop'||tok[i-1]==='dropped')) continue;
+        if(phraseAt(i, words)){ onHit(val); take(i, words.length); break; } }
+    }
+  };
+  scanPhrases(VOICE_LOADTYPES, v=>{ if(!draft.loadType) draft.loadType=v; });
+  scanPhrases(VOICE_JOBTYPES, v=>{ if(draft.type==='normal') draft.type=v; });
+
+  // Locations (longest phrase first), in spoken order
+  const locIdx = voiceLocationIndex();
+  const found = [];
+  for(let i=0;i<tok.length;i++){
+    if(used[i]) continue;
+    for(const e of locIdx){ if(phraseAt(i, e.t)){ found.push({i, code:e.code, heard:tok.slice(i,i+e.t.length).join(' ')}); take(i, e.t.length); i += e.t.length-1; break; } }
+  }
+
+  // Drivers
+  const drvIdx = voiceDriverIndex();
+  for(let i=0;i<tok.length;i++){
+    if(used[i]) continue;
+    if(tok[i]==='truck' && /^\d{3,4}$/.test(tok[i+1]||'')){
+      const d = drivers.find(x=>String(x.truck||'')===tok[i+1]);
+      if(d){ draft.driverIds.push(d.id); take(i,2); continue; }
+    }
+    const w = tok[i]; if(w.length<2 || VOICE_FILLER.has(w)) continue;
+    let cands = drvIdx.filter(e=>voiceWordEq(w, e.first));
+    if(!cands.length) continue;
+    const ids = [...new Set(cands.map(c=>c.driverId))];
+    let pick = ids;
+    const nxt = tok[i+1]||'';
+    if(ids.length>1 && nxt && !used[i+1]){
+      const narrowed = [...new Set(cands.filter(c=>c.initial && nxt[0]===c.initial).map(c=>c.driverId))];
+      if(narrowed.length){ pick = narrowed; used[i+1]=true; }
+    } else if(ids.length===1 && nxt && !used[i+1] && cands[0].initial && nxt[0]===cands[0].initial && !VOICE_FILLER.has(nxt)){
+      used[i+1]=true; // swallow spoken last name ("juan cisternas")
+    }
+    used[i]=true;
+    if(pick.length===1) draft.driverIds.push(pick[0]);
+    else draft.ambiguous.push({heard:w, candidates:pick});
+  }
+  draft.driverIds = [...new Set(draft.driverIds)];
+
+  // Origin / destination: "to X" marks a destination, "from X" an origin; otherwise spoken order.
+  found.forEach(f=>{
+    let k=f.i-1; while(k>=0 && (tok[k]==='the')) k--;
+    f.role = tok[k]==='to' ? 'dest' : (tok[k]==='from' ? 'orig' : null);
+  });
+  const orig = found.find(f=>f.role==='orig'), dest = found.find(f=>f.role==='dest');
+  const rest = found.filter(f=>f!==orig && f!==dest);
+  const o = orig || (rest.length && (dest ? rest[0].i < dest.i : true) ? rest.shift() : null);
+  const de = dest || rest.shift() || null;
+  if(o){ draft.origin = o.code; draft.heardOrigin = o.heard; }
+  if(de){ draft.destination = de.code; draft.heardDestination = de.heard; }
+  // Unknown place names: unused words around a "to" (e.g. "smith farm to gulfstream")
+  if(found.length<2){
+    const segs=[]; let cur=[];
+    tok.forEach((t,k)=>{ if(used[k] && !(t==='to'||t==='from')){ if(cur.length) segs.push(cur); cur=[]; } else cur.push(t); });
+    if(cur.length) segs.push(cur);
+    const strip = ws=>ws.filter(x=>!VOICE_FILLER.has(x) && !/^\d+$/.test(x)).join(' ');
+    for(const s of segs){
+      const ti = s.indexOf('to');
+      if(ti>0 || (ti===0 && found.length===1 && !draft.destination)){
+        const before = strip(s.slice(0,ti)), after = strip(s.slice(ti+1));
+        if(!draft.origin && before) { draft.heardOrigin = before; draft.unknownPlaces.push('origin'); }
+        if(!draft.destination && after) { draft.heardDestination = after; draft.unknownPlaces.push('destination'); }
+      }
+    }
+    // single known place + "to X" at end -> that place was the origin; X unknown dest (handled above)
+  }
+  return draft;
+}
+
+// The one swappable piece.
+window.voiceInterpreter = window.voiceInterpreter || ruleBasedInterpret;
+
+/* ---------- Voice panel UI ---------- */
+const VoiceRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+let voiceRec = null, voiceListening = false, voiceDraft = null, voiceAwaitingYes = false;
+
+function voiceSoundOn(){ try{ return localStorage.getItem('sallee_intro_sound')!=='off'; }catch(e){ return true; } }
+function voiceSay(text, then){
+  if(!voiceSoundOn() || !window.speechSynthesis || typeof SpeechSynthesisUtterance==='undefined'){ if(then) then(false); return; }
+  try{
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text); u.rate = 1.05; u.lang='en-US';
+    const v = (window.speechSynthesis.getVoices()||[]).find(x=>/^en/i.test(x.lang) && /natural|aria|jenny|samantha|google us/i.test(x.name));
+    if(v) u.voice = v;
+    u.onend = ()=>{ if(then) then(true); };
+    window.speechSynthesis.speak(u);
+  }catch(e){ if(then) then(false); }
+}
+
+function voiceSetStatus(msg, cls){
+  const el = document.getElementById('voiceStatus'); el.textContent = msg||''; el.className = 'voice-status' + (cls? ' '+cls:'');
+}
+function voiceUpdateMicBtn(){
+  const b = document.getElementById('voiceMicBtn');
+  b.classList.toggle('listening', voiceListening);
+  b.innerHTML = voiceListening ? '&#9632; Stop' : '&#127908; Speak';
+}
+
+function openVoicePanel(){
+  document.getElementById('voiceOverlay').classList.add('open');
+  document.getElementById('voiceTranscript').value = '';
+  voiceDraft = null; voiceAwaitingYes = false;
+  document.getElementById('voicePreview').innerHTML = '';
+  document.getElementById('voiceCreateBtn').disabled = true;
+  if(typeof isViewOnly!=='undefined' && isViewOnly) voiceSetStatus('You have view-only access \u2014 you can try it out, but jobs won\u2019t be created.', 'warn');
+  else if(!syncEnabled) voiceSetStatus('Not signed in \u2014 jobs will save on this computer only until you sign in.', 'warn');
+  else voiceSetStatus(VoiceRec ? 'Click Speak (or press Alt+V) and say the job. Example: \u201cShuttle, Sebastian and Juan, Palmettos to Gulfstream, Thursday through Sunday.\u201d' : 'Voice isn\u2019t supported in this browser \u2014 type the job below, or use Edge/Chrome. (Windows: Win+H also dictates into the box.)');
+  if(VoiceRec) voiceStartListening();
+  else document.getElementById('voiceTranscript').focus();
+}
+function closeVoicePanel(){
+  voiceStopListening();
+  try{ window.speechSynthesis && window.speechSynthesis.cancel(); }catch(e){}
+  document.getElementById('voiceOverlay').classList.remove('open');
+  voiceDraft = null; voiceAwaitingYes = false;
+}
+
+function voiceStartListening(){
+  if(!VoiceRec){ voiceSetStatus('Voice isn\u2019t supported in this browser \u2014 type it instead.', 'warn'); return; }
+  if(voiceListening) return;
+  try{ window.speechSynthesis && window.speechSynthesis.cancel(); }catch(e){}
+  voiceRec = new VoiceRec();
+  voiceRec.lang = 'en-US'; voiceRec.interimResults = true; voiceRec.continuous = false; voiceRec.maxAlternatives = 1;
+  const ta = document.getElementById('voiceTranscript');
+  const yesMode = voiceAwaitingYes;
+  let finalText = '';
+  voiceRec.onresult = (e)=>{
+    let interim=''; finalText='';
+    for(let k=0;k<e.results.length;k++){ const r=e.results[k]; if(r.isFinal) finalText += r[0].transcript; else interim += r[0].transcript; }
+    if(!yesMode) ta.value = (finalText + interim).trim();
+    else voiceSetStatus('Heard: \u201c' + (finalText+interim).trim() + '\u201d');
+  };
+  voiceRec.onerror = (e)=>{
+    if(e.error==='not-allowed' || e.error==='service-not-allowed') voiceSetStatus('Microphone is blocked for this page \u2014 click the lock icon in the address bar and allow the microphone.', 'warn');
+    else if(e.error==='no-speech') voiceSetStatus(yesMode ? 'Didn\u2019t hear a yes \u2014 click Create jobs, or Speak to try again.' : 'Didn\u2019t catch anything \u2014 click Speak and try again.');
+    else if(e.error!=='aborted') voiceSetStatus('Voice error: ' + e.error + ' \u2014 you can type it instead.', 'warn');
+  };
+  voiceRec.onend = ()=>{
+    voiceListening = false; voiceUpdateMicBtn();
+    const said = finalText.trim();
+    if(said) voiceHandleUtterance(said, yesMode);
+  };
+  try{ voiceRec.start(); voiceListening = true; voiceUpdateMicBtn(); voiceSetStatus(yesMode ? 'Listening for \u201cyes\u201d or \u201ccancel\u201d\u2026' : 'Listening\u2026', 'live'); }
+  catch(e){ voiceListening=false; voiceUpdateMicBtn(); }
+}
+function voiceStopListening(){ if(voiceRec){ try{ voiceRec.abort(); }catch(e){} } voiceListening=false; if(document.getElementById('voiceMicBtn')) voiceUpdateMicBtn(); }
+
+function voiceHandleUtterance(said, yesMode){
+  const n = voiceNorm(said);
+  if(voiceDraft && /^(yes|yeah|yep|confirm|create|create them|create it|save|save it|do it|go ahead|correct|thats right|looks good|ok|okay)( please)?$/.test(n)){ voiceAwaitingYes=false; voiceCreate(); return; }
+  if(/^(cancel|no|nope|never ?mind|stop|close)( it)?$/.test(n)){ voiceAwaitingYes=false; if(yesMode){ voiceSetStatus('OK \u2014 not created. Fix anything below, then click Create jobs.'); return; } closeVoicePanel(); return; }
+  if(yesMode){ document.getElementById('voiceTranscript').value = said; }
+  voiceAwaitingYes = false;
+  voiceInterpretAndPreview(said, true);
+}
+
+function voiceInterpretAndPreview(text, speakBack){
+  if(!text.trim()){ voiceSetStatus('Say or type a job first.'); return; }
+  let draft;
+  try{ draft = window.voiceInterpreter(text); }catch(e){ console.error(e); voiceSetStatus('Couldn\u2019t read that \u2014 try rephrasing.', 'warn'); return; }
+  voiceDraft = draft;
+  voiceRenderPreview();
+  const problems = voiceProblems();
+  if(speakBack){
+    if(problems.length){ voiceSay('Almost. ' + problems[0] + '.'); voiceSetStatus('Fix the red items below, then click Create jobs.', 'warn'); }
+    else {
+      const count = voiceDraft.driverIds.length * voiceDraft.dates.length;
+      const lt = voiceDraft.loadType ? (document.querySelector(`#jobLoadType option[value="${voiceDraft.loadType}"]`)||{}).textContent+' ' : '';
+      const route = (voiceDraft.origin||voiceDraft.destination) ? `, ${voiceLocName(voiceDraft.origin)||'?'} to ${voiceLocName(voiceDraft.destination)||'?'}` : '';
+      voiceSetStatus(`Ready: ${count} job${count===1?'':'s'}. Say \u201cyes\u201d or click Create jobs.`, 'ok');
+      voiceSay(`${count} ${lt}job${count===1?'':'s'}${route}. Say yes to create.`, (spoke)=>{
+        if(spoke && VoiceRec && document.getElementById('voiceOverlay').classList.contains('open') && voiceDraft){ voiceAwaitingYes = true; voiceStartListening(); }
+      });
+    }
+  }
+}
+
+function voiceProblems(){
+  const p=[]; const d=voiceDraft; if(!d) return ['Nothing to create'];
+  if(d.ambiguous.length) p.push('Pick which ' + d.ambiguous.map(a=>a.heard).join(', ') + ' you meant');
+  if(!d.driverIds.length && !d.ambiguous.length) p.push('I didn\u2019t catch a driver');
+  if(!d.dates.length) p.push('I didn\u2019t catch a date');
+  if(d.type==='normal'){
+    if(!d.origin && !d.originText) p.push('Pick where it\u2019s coming from');
+    if(!d.destination && !d.destinationText) p.push('Pick where it\u2019s going');
+  }
+  return p;
+}
+
+function voiceLocSelectHtml(id, code, heard){
+  const opts = voiceLocations().slice().sort((a,b)=>a.name.localeCompare(b.name))
+    .map(l=>`<option value="${escapeHtml(l.code)}" ${l.code===code?'selected':''}>${escapeHtml(l.name)} (${escapeHtml(l.code)})</option>`).join('');
+  const otherSel = !code && heard ? 'selected' : '';
+  return `<select id="${id}" class="${code||heard?'':'voice-missing'}">
+      <option value="" ${!code&&!heard?'selected':''}>\u2014 pick \u2014</option>
+      ${heard && !code ? `<option value="__text" ${otherSel}>Type as heard: \u201c${escapeHtml(heard)}\u201d</option>` : ''}
+      ${opts}</select>`;
+}
+
+function voiceRenderPreview(){
+  const d = voiceDraft, box = document.getElementById('voicePreview');
+  if(!d){ box.innerHTML=''; return; }
+  const drvChips = d.driverIds.map(id=>{ const dr=drivers.find(x=>x.id===id);
+    return `<span class="voice-chip">${escapeHtml(dr?driverLabel(dr):id)}<b data-rm-driver="${escapeHtml(id)}" title="Remove">&times;</b></span>`; }).join('');
+  const ambig = d.ambiguous.map((a,ix)=>`<select class="voice-missing" data-ambig="${ix}"><option value="">Which \u201c${escapeHtml(a.heard)}\u201d?</option>${
+      a.candidates.map(id=>{ const dr=drivers.find(x=>x.id===id); return `<option value="${escapeHtml(id)}">${escapeHtml(dr?driverLabel(dr):id)}</option>`; }).join('')}</select>`).join('');
+  const addDrv = `<select id="voiceAddDriver" class="${d.driverIds.length||d.ambiguous.length?'':'voice-missing'}"><option value="">+ add driver</option>${
+      getSortedDrivers().filter(x=>!d.driverIds.includes(x.id)).map(x=>`<option value="${escapeHtml(x.id)}">${escapeHtml(driverLabel(x))}${x.location?' ['+escapeHtml(x.location)+']':''}</option>`).join('')}</select>`;
+  const dayName = s=>dateFromStr(s).toLocaleDateString(undefined,{weekday:'short', month:'numeric', day:'numeric'});
+  const dateChips = d.dates.map(s=>`<span class="voice-chip">${escapeHtml(dayName(s))}<b data-rm-date="${s}" title="Remove">&times;</b></span>`).join('');
+  const typeOpts = [...document.querySelectorAll('#jobType option')].map(o=>`<option value="${o.value}" ${o.value===d.type?'selected':''}>${escapeHtml(o.textContent)}</option>`).join('');
+  const ltOpts = [...document.querySelectorAll('#jobLoadType option')].map(o=>`<option value="${o.value}" ${o.value===d.loadType?'selected':''}>${escapeHtml(o.textContent)}</option>`).join('');
+  box.innerHTML = `
+    <label>Drivers</label>
+    <div class="voice-chips">${drvChips}${ambig}${addDrv}</div>
+    <div class="modal-row">
+      <div><label>From</label>${voiceLocSelectHtml('voiceOrigin', d.origin, d.heardOrigin)}</div>
+      <div><label>To</label>${voiceLocSelectHtml('voiceDestination', d.destination, d.heardDestination)}</div>
+    </div>
+    <div id="voiceAliasNote" class="dup-hint"></div>
+    <label>Days</label>
+    <div class="voice-chips">${dateChips}<input type="date" id="voiceAddDate" class="${d.dates.length?'':'voice-missing'}" title="Add a day"></div>
+    <div class="modal-row">
+      <div><label>Type</label><select id="voiceType">${typeOpts}</select></div>
+      <div><label>Load type</label><select id="voiceLoadType">${ltOpts}</select></div>
+    </div>
+    <div class="modal-row">
+      <div><label>Leave yard</label><input type="time" id="voiceLeave" value="${escapeHtml(d.leaveYardTime||'')}"></div>
+      <div><label>Load time</label><input type="time" id="voiceLoadTime" value="${escapeHtml(d.time||'')}"></div>
+    </div>
+    <label>Notes</label>
+    <input id="voiceNotes" value="${escapeHtml(d.notes||'')}">
+    <div class="dup-hint" id="voiceSummary"></div>`;
+  voiceRefreshSummary();
+}
+
+function voiceReadFormIntoDraft(){
+  const d = voiceDraft; if(!d) return;
+  const o = document.getElementById('voiceOrigin'), de = document.getElementById('voiceDestination');
+  if(o){ if(o.value==='__text'){ d.origin=null; d.originText=d.heardOrigin; } else { d.origin=o.value||null; d.originText=''; } }
+  if(de){ if(de.value==='__text'){ d.destination=null; d.destinationText=d.heardDestination; } else { d.destination=de.value||null; d.destinationText=''; } }
+  const g=id=>{ const el=document.getElementById(id); return el? el.value:''; };
+  d.type = g('voiceType')||'normal'; d.loadType = g('voiceLoadType'); d.leaveYardTime = g('voiceLeave'); d.time = g('voiceLoadTime'); d.notes = g('voiceNotes');
+}
+function voiceRefreshSummary(){
+  voiceReadFormIntoDraft();
+  const d = voiceDraft, el = document.getElementById('voiceSummary'); if(!d||!el) return;
+  const probs = voiceProblems();
+  const n = d.driverIds.length * d.dates.length;
+  const btn = document.getElementById('voiceCreateBtn');
+  if(probs.length){ el.innerHTML = '<span style="color:var(--danger);font-weight:700;">' + escapeHtml(probs.join(' \u00b7 ')) + '</span>'; btn.disabled = true; btn.textContent='Create jobs'; }
+  else { el.textContent = `Will create ${n} job${n===1?'':'s'}: ${d.driverIds.length} driver${d.driverIds.length===1?'':'s'} \u00d7 ${d.dates.length} day${d.dates.length===1?'':'s'}. Same job already on a driver\u2019s day is skipped.`; btn.disabled = false; btn.textContent = `Create ${n} job${n===1?'':'s'}`; }
+}
+
+function voiceCreate(){
+  if(!voiceDraft) return;
+  voiceReadFormIntoDraft();
+  if(voiceProblems().length){ voiceRefreshSummary(); return; }
+  if(typeof isViewOnly!=='undefined' && isViewOnly){ showToast('View-only access \u2014 you can\u2019t add jobs to the shared board.'); return; }
+  const d = voiceDraft;
+  const src = {type:d.type, maintTime:'', technician:'',
+    origin: d.origin || d.originText || '', originFarm:'',
+    destination: d.destination || d.destinationText || '', destinationFarm:'',
+    additionalStops:'', leaveYardTime:d.leaveYardTime||'', time:d.time||'', loadType:d.loadType||'', loadBoardRef:'', notes:d.notes||''};
+  const targets = [];
+  d.dates.forEach(date=>d.driverIds.forEach(driverId=>targets.push({driverId, date})));
+  const firstDate = d.dates[0];
+  closeVoicePanel();
+  const visible = getDateRange().map(fmtDate);
+  if(firstDate && !visible.includes(firstDate)){ weekStart = mondayOf(dateFromStr(firstDate)); saveAll(); }
+  createJobCopies(src, targets, {noun:'job', nounPlural:'jobs'}).then(made=>{
+    voiceSay(made.length ? `Done. ${made.length} job${made.length===1?'':'s'} created.` : 'Nothing was created.');
+  });
+}
+
+document.getElementById('voiceBtn').addEventListener('click', openVoicePanel);
+document.getElementById('voiceMicBtn').addEventListener('click', ()=>{ voiceListening ? voiceStopListening() : (voiceAwaitingYes=false, voiceStartListening()); });
+document.getElementById('voiceReadBtn').addEventListener('click', ()=>{ voiceStopListening(); voiceInterpretAndPreview(document.getElementById('voiceTranscript').value, false); });
+document.getElementById('voiceTranscript').addEventListener('keydown', (e)=>{ if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); voiceStopListening(); voiceInterpretAndPreview(e.target.value, false); } });
+document.getElementById('voiceCancelBtn').addEventListener('click', closeVoicePanel);
+document.getElementById('voiceCreateBtn').addEventListener('click', voiceCreate);
+document.getElementById('voiceOverlay').addEventListener('click', (e)=>{ if(e.target.id==='voiceOverlay') closeVoicePanel(); });
+document.getElementById('voicePreview').addEventListener('click', (e)=>{
+  const rd = e.target.closest('[data-rm-driver]'), rt = e.target.closest('[data-rm-date]');
+  if(rd){ voiceReadFormIntoDraft(); voiceDraft.driverIds = voiceDraft.driverIds.filter(x=>x!==rd.dataset.rmDriver); voiceRenderPreview(); }
+  if(rt){ voiceReadFormIntoDraft(); voiceDraft.dates = voiceDraft.dates.filter(x=>x!==rt.dataset.rmDate); voiceRenderPreview(); }
+});
+document.getElementById('voicePreview').addEventListener('change', (e)=>{
+  const t = e.target; if(!voiceDraft) return;
+  if(t.dataset.ambig!==undefined){ voiceReadFormIntoDraft(); if(t.value){ voiceDraft.driverIds.push(t.value); voiceDraft.ambiguous.splice(+t.dataset.ambig,1); voiceDraft.driverIds=[...new Set(voiceDraft.driverIds)]; } voiceRenderPreview(); return; }
+  if(t.id==='voiceAddDriver'){ voiceReadFormIntoDraft(); if(t.value){ voiceDraft.driverIds.push(t.value); } voiceRenderPreview(); return; }
+  if(t.id==='voiceAddDate'){ voiceReadFormIntoDraft(); if(t.value){ voiceDraft.dates = [...new Set([...voiceDraft.dates, t.value])].sort(); } voiceRenderPreview(); return; }
+  if((t.id==='voiceOrigin' || t.id==='voiceDestination') && t.value && t.value!=='__text'){
+    const heard = t.id==='voiceOrigin' ? voiceDraft.heardOrigin : voiceDraft.heardDestination;
+    const wasUnknown = t.id==='voiceOrigin' ? voiceDraft.unknownPlaces.includes('origin') : voiceDraft.unknownPlaces.includes('destination');
+    if(heard && wasUnknown){ voiceSaveAlias(heard, t.value); document.getElementById('voiceAliasNote').textContent = `\u2713 Learned: \u201c${heard}\u201d = ${voiceLocName(t.value)} (remembered on this computer).`; }
+    t.classList.remove('voice-missing');
+  }
+  voiceRefreshSummary();
+});
+document.getElementById('voicePreview').addEventListener('input', ()=>voiceRefreshSummary());
+document.addEventListener('keydown', (e)=>{
+  if(e.altKey && (e.key==='v' || e.key==='V')){ e.preventDefault();
+    if(document.getElementById('voiceOverlay').classList.contains('open')) { voiceListening ? voiceStopListening() : voiceStartListening(); }
+    else openVoicePanel();
+  }
+  if(e.key==='Escape' && document.getElementById('voiceOverlay').classList.contains('open')) closeVoicePanel();
 });
 
 let editingDriverId = null;
@@ -2330,7 +2887,8 @@ function startPolling(){
   pollTimer = setInterval(async ()=>{
     const anyModalOpen = document.getElementById('jobModalOverlay').classList.contains('open')
       || document.getElementById('driverModalOverlay').classList.contains('open')
-      || document.getElementById('dupModalOverlay').classList.contains('open');
+      || document.getElementById('dupModalOverlay').classList.contains('open')
+      || document.getElementById('voiceOverlay').classList.contains('open');
     if(anyModalOpen) return;
     try{
       await pullFromSharePoint();
